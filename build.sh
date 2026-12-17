@@ -29,6 +29,8 @@ echo "Using clang: $CLANG"
   -Wall \
   -framework UIKit \
   -framework Foundation \
+  -framework CoreGraphics \
+  -framework QuartzCore \
   -install_name @executable_path/RMTweak.dylib \
   -o build/RMTweak.dylib \
   src/RMTweak.m
