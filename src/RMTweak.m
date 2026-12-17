@@ -1,43 +1,64 @@
-// RMTweak — skeleton dylib (v0.1.0)
+// RMTweak — local UI customization dylib (v0.2.0)
 //
-// Host-agnostic proof of concept:
-//   * loads via constructor, no Substrate / Logos dependency
+// Host-agnostic: no Substrate / Logos, no host-app private classes.
 //   * floating "RM" button (draggable, snaps to edge, position persisted)
-//   * settings page with toggles persisted in the host app's NSUserDefaults
-//
-// No host-app-specific hooks yet. Feature toggles are placeholders so the
-// load -> UI -> persistence chain can be verified before real features land.
+//   * settings page persisted in the host app's NSUserDefaults
+//   * appearance override (system / light / dark)
+//   * night filter overlay (dim slider, touch pass-through)
+//   * button size / color / translucency / auto-fade
+//   * keep screen awake
+// Master switch off = everything reverts, button stays as the way back in.
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
-static NSString *const kRMTweakVersion = @"0.1.0";
+static NSString *const kRMTweakVersion = @"0.2.0";
 
 static NSString *const kKeyEnabled     = @"com.rmstudio.tweak.enabled";
-static NSString *const kKeyFeatureA    = @"com.rmstudio.tweak.featureA";
-static NSString *const kKeyFeatureB    = @"com.rmstudio.tweak.featureB";
-static NSString *const kKeyFeatureC    = @"com.rmstudio.tweak.featureC";
+static NSString *const kKeyAppearance  = @"com.rmstudio.tweak.appearance";   // 0 system, 1 light, 2 dark
+static NSString *const kKeyNightFilter = @"com.rmstudio.tweak.nightFilter";  // 0.0 .. 0.6
+static NSString *const kKeyKeepAwake   = @"com.rmstudio.tweak.keepAwake";
+static NSString *const kKeyButtonSize  = @"com.rmstudio.tweak.buttonSize";   // 0 small, 1 medium, 2 large
+static NSString *const kKeyButtonColor = @"com.rmstudio.tweak.buttonColor";  // 0 black, 1 white, 2 blue
 static NSString *const kKeyTranslucent = @"com.rmstudio.tweak.translucentButton";
+static NSString *const kKeyAutoFade    = @"com.rmstudio.tweak.autoFade";
 static NSString *const kKeyButtonX     = @"com.rmstudio.tweak.buttonX"; // normalized 0..1
 static NSString *const kKeyButtonY     = @"com.rmstudio.tweak.buttonY"; // normalized 0..1
+
+static NSArray<NSString *> *RMTweakAllKeys(void) {
+    return @[kKeyEnabled, kKeyAppearance, kKeyNightFilter, kKeyKeepAwake,
+             kKeyButtonSize, kKeyButtonColor, kKeyTranslucent, kKeyAutoFade,
+             kKeyButtonX, kKeyButtonY,
+             // legacy skeleton keys, cleaned up on reset
+             @"com.rmstudio.tweak.featureA",
+             @"com.rmstudio.tweak.featureB",
+             @"com.rmstudio.tweak.featureC"];
+}
 
 static void RMTweakRegisterDefaults(void) {
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         kKeyEnabled: @YES,
-        kKeyFeatureA: @NO,
-        kKeyFeatureB: @NO,
-        kKeyFeatureC: @NO,
+        kKeyAppearance: @0,
+        kKeyNightFilter: @0.0,
+        kKeyKeepAwake: @NO,
+        kKeyButtonSize: @1,
+        kKeyButtonColor: @0,
         kKeyTranslucent: @NO,
+        kKeyAutoFade: @NO,
         kKeyButtonX: @0.88,
         kKeyButtonY: @0.72,
     }];
+}
+
+static BOOL RMTweakMasterEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kKeyEnabled];
 }
 
 @class RMTweakManager;
 @interface RMTweakManager : NSObject
 + (instancetype)shared;
 - (void)start;
-- (void)refreshButtonAppearance;
+- (void)applyAll;
 - (void)resetButtonPosition;
 @end
 
@@ -65,7 +86,7 @@ static void RMTweakRegisterDefaults(void) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-// Sections: 0 master, 1 placeholder features, 2 appearance, 3 info, 4 reset
+// Sections: 0 master, 1 interface, 2 floating button, 3 info, 4 reset
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return 5;
 }
@@ -74,7 +95,7 @@ static void RMTweakRegisterDefaults(void) {
     switch (section) {
         case 0: return 1;
         case 1: return 3;
-        case 2: return 1;
+        case 2: return 4;
         case 3: return 3;
         default: return 1;
     }
@@ -83,8 +104,8 @@ static void RMTweakRegisterDefaults(void) {
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case 0: return @"總開關";
-        case 1: return @"功能（預留）";
-        case 2: return @"外觀";
+        case 1: return @"介面自訂";
+        case 2: return @"浮動按鈕";
         case 3: return @"資訊";
         default: return nil;
     }
@@ -92,25 +113,37 @@ static void RMTweakRegisterDefaults(void) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
-        return @"關閉時所有功能停用，浮動按鈕保留，方便隨時回來開啟。";
+        return @"關閉時所有自訂還原，浮動按鈕保留，方便隨時回來開啟。";
     }
     if (section == 1) {
-        return @"骨架版先驗證載入與設定保存，功能開關尚未接上實際功能。";
+        return @"外觀與夜間濾鏡即時生效；夜間濾鏡不影響觸控。";
     }
     return nil;
 }
 
-- (NSString *)keyForIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0) return kKeyEnabled;
-    if (indexPath.section == 1) {
-        switch (indexPath.row) {
-            case 0: return kKeyFeatureA;
-            case 1: return kKeyFeatureB;
-            default: return kKeyFeatureC;
-        }
-    }
-    if (indexPath.section == 2) return kKeyTranslucent;
-    return nil;
+- (UISwitch *)makeSwitchForKey:(NSString *)key tag:(NSInteger)tag {
+    UISwitch *toggle = [[UISwitch alloc] init];
+    toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    toggle.tag = tag;
+    [toggle addTarget:self
+               action:@selector(toggleChanged:)
+     forControlEvents:UIControlEventValueChanged];
+    return toggle;
+}
+
+- (UISegmentedControl *)makeSegmentedWithItems:(NSArray<NSString *> *)items
+                                           key:(NSString *)key
+                                           tag:(NSInteger)tag {
+    UISegmentedControl *segmented =
+        [[UISegmentedControl alloc] initWithItems:items];
+    segmented.selectedSegmentIndex =
+        [[NSUserDefaults standardUserDefaults] integerForKey:key];
+    segmented.tag = tag;
+    segmented.frame = CGRectMake(0, 0, 168, 32);
+    [segmented addTarget:self
+                  action:@selector(segmentedChanged:)
+        forControlEvents:UIControlEventValueChanged];
+    return segmented;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
@@ -125,8 +158,71 @@ static void RMTweakRegisterDefaults(void) {
     cell.detailTextLabel.text = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.textColor = [UIColor labelColor];
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    NSInteger tag = indexPath.section * 10 + indexPath.row;
 
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (indexPath.section == 0) {
+        cell.textLabel.text = @"啟用 RM Tweak";
+        cell.accessoryView = [self makeSwitchForKey:kKeyEnabled tag:tag];
+        return cell;
+    }
+
+    if (indexPath.section == 1) {
+        switch (indexPath.row) {
+            case 0:
+                cell.textLabel.text = @"外觀模式";
+                cell.accessoryView = [self makeSegmentedWithItems:@[@"系統", @"淺色", @"深色"]
+                                                               key:kKeyAppearance
+                                                               tag:tag];
+                break;
+            case 1: {
+                cell.textLabel.text = @"夜間濾鏡";
+                UISlider *slider = [[UISlider alloc] init];
+                slider.frame = CGRectMake(0, 0, 168, 32);
+                slider.minimumValue = 0.0;
+                slider.maximumValue = 0.6;
+                slider.value = [[NSUserDefaults standardUserDefaults]
+                    floatForKey:kKeyNightFilter];
+                slider.tag = tag;
+                [slider addTarget:self
+                           action:@selector(sliderChanged:)
+                 forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = slider;
+                break;
+            }
+            default:
+                cell.textLabel.text = @"保持螢幕常亮";
+                cell.accessoryView = [self makeSwitchForKey:kKeyKeepAwake tag:tag];
+                break;
+        }
+        return cell;
+    }
+
+    if (indexPath.section == 2) {
+        switch (indexPath.row) {
+            case 0:
+                cell.textLabel.text = @"按鈕大小";
+                cell.accessoryView = [self makeSegmentedWithItems:@[@"小", @"中", @"大"]
+                                                               key:kKeyButtonSize
+                                                               tag:tag];
+                break;
+            case 1:
+                cell.textLabel.text = @"按鈕顏色";
+                cell.accessoryView = [self makeSegmentedWithItems:@[@"黑", @"白", @"藍"]
+                                                               key:kKeyButtonColor
+                                                               tag:tag];
+                break;
+            case 2:
+                cell.textLabel.text = @"浮動按鈕半透明";
+                cell.accessoryView = [self makeSwitchForKey:kKeyTranslucent tag:tag];
+                break;
+            default:
+                cell.textLabel.text = @"閒置自動淡出";
+                cell.accessoryView = [self makeSwitchForKey:kKeyAutoFade tag:tag];
+                break;
+        }
+        return cell;
+    }
 
     if (indexPath.section == 3) {
         switch (indexPath.row) {
@@ -146,41 +242,48 @@ static void RMTweakRegisterDefaults(void) {
         return cell;
     }
 
-    if (indexPath.section == 4) {
-        cell.textLabel.text = @"重置所有設定";
-        cell.textLabel.textColor = [UIColor systemRedColor];
-        cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        return cell;
-    }
-
-    NSArray<NSArray<NSString *> *> *titles = @[
-        @[@"啟用 RM Tweak"],
-        @[@"功能 A（預留）", @"功能 B（預留）", @"功能 C（預留）"],
-        @[@"浮動按鈕半透明"],
-    ];
-    cell.textLabel.text = titles[indexPath.section][indexPath.row];
-    cell.textLabel.textAlignment = NSTextAlignmentLeft;
-
-    UISwitch *toggle = [[UISwitch alloc] init];
-    toggle.on = [defaults boolForKey:[self keyForIndexPath:indexPath]];
-    toggle.tag = indexPath.section * 10 + indexPath.row;
-    [toggle addTarget:self
-               action:@selector(toggleChanged:)
-     forControlEvents:UIControlEventValueChanged];
-    cell.accessoryView = toggle;
+    cell.textLabel.text = @"重置所有設定";
+    cell.textLabel.textColor = [UIColor systemRedColor];
+    cell.textLabel.textAlignment = NSTextAlignmentCenter;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
 
+- (NSString *)switchKeyForTag:(NSInteger)tag {
+    switch (tag) {
+        case 0:  return kKeyEnabled;
+        case 12: return kKeyKeepAwake;
+        case 22: return kKeyTranslucent;
+        case 23: return kKeyAutoFade;
+        default: return nil;
+    }
+}
+
 - (void)toggleChanged:(UISwitch *)sender {
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:sender.tag % 10
-                                                inSection:sender.tag / 10];
-    NSString *key = [self keyForIndexPath:indexPath];
+    NSString *key = [self switchKeyForTag:sender.tag];
     if (!key) return;
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:key];
-    if ([key isEqualToString:kKeyTranslucent]) {
-        [[RMTweakManager shared] refreshButtonAppearance];
+    [[RMTweakManager shared] applyAll];
+}
+
+- (void)segmentedChanged:(UISegmentedControl *)sender {
+    NSString *key = nil;
+    switch (sender.tag) {
+        case 10: key = kKeyAppearance; break;
+        case 20: key = kKeyButtonSize; break;
+        case 21: key = kKeyButtonColor; break;
+        default: break;
     }
+    if (!key) return;
+    [[NSUserDefaults standardUserDefaults]
+        setInteger:sender.selectedSegmentIndex forKey:key];
+    [[RMTweakManager shared] applyAll];
+}
+
+- (void)sliderChanged:(UISlider *)sender {
+    [[NSUserDefaults standardUserDefaults] setFloat:sender.value
+                                             forKey:kKeyNightFilter];
+    [[RMTweakManager shared] applyAll];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -189,7 +292,7 @@ static void RMTweakRegisterDefaults(void) {
 
     UIAlertController *alert =
         [UIAlertController alertControllerWithTitle:@"重置所有設定？"
-                                            message:@"開關與浮動按鈕位置都會回到預設值。"
+                                            message:@"自訂項目與浮動按鈕位置都會回到預設值。"
                                      preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消"
                                               style:UIAlertActionStyleCancel
@@ -199,11 +302,10 @@ static void RMTweakRegisterDefaults(void) {
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        for (NSString *key in @[kKeyEnabled, kKeyFeatureA, kKeyFeatureB,
-                                kKeyFeatureC, kKeyTranslucent, kKeyButtonX, kKeyButtonY]) {
+        for (NSString *key in RMTweakAllKeys()) {
             [defaults removeObjectForKey:key];
         }
-        [[RMTweakManager shared] refreshButtonAppearance];
+        [[RMTweakManager shared] applyAll];
         [[RMTweakManager shared] resetButtonPosition];
         [weakSelf.tableView reloadData];
     }]];
@@ -216,8 +318,10 @@ static void RMTweakRegisterDefaults(void) {
 
 @interface RMTweakManager ()
 @property (nonatomic, strong) UIButton *button;
+@property (nonatomic, strong) UIView *overlay;
 @property (nonatomic, weak) UIWindow *hostWindow;
 @property (nonatomic, assign) NSInteger installAttempts;
+@property (nonatomic, strong) NSTimer *fadeTimer;
 @end
 
 @implementation RMTweakManager
@@ -242,8 +346,6 @@ static void RMTweakRegisterDefaults(void) {
                selector:@selector(tryInstallButton)
                    name:UISceneDidActivateNotification
                  object:nil];
-    // In case the dylib is loaded after launch (shouldn't happen with
-    // LC_LOAD_DYLIB, but retrying is harmless).
     dispatch_async(dispatch_get_main_queue(), ^{
         [self tryInstallButton];
     });
@@ -284,35 +386,41 @@ static void RMTweakRegisterDefaults(void) {
     }
     self.installAttempts = 0;
 
-    if (self.button && self.button.superview == window) {
-        [window bringSubviewToFront:self.button];
-        return;
-    }
-
     if (!self.button) {
         self.button = [self makeButton];
     }
+    if (!self.overlay) {
+        self.overlay = [[UIView alloc] init];
+        self.overlay.backgroundColor = [UIColor blackColor];
+        self.overlay.alpha = 0;
+        self.overlay.userInteractionEnabled = NO;
+        self.overlay.autoresizingMask =
+            UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    }
+
     self.hostWindow = window;
-    [window addSubview:self.button];
-    [self resetButtonPosition];
-    [self refreshButtonAppearance];
-    NSLog(@"[RMTweak] floating button installed (v%@)", kRMTweakVersion);
+    if (self.overlay.superview != window) {
+        self.overlay.frame = window.bounds;
+        [window addSubview:self.overlay];
+    }
+    if (self.button.superview != window) {
+        [window addSubview:self.button];
+        [self resetButtonPosition];
+    }
+    [window bringSubviewToFront:self.overlay];
+    [window bringSubviewToFront:self.button];
+    [self applyAll];
 }
 
 - (UIButton *)makeButton {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.frame = CGRectMake(0, 0, 52, 52);
-    button.layer.cornerRadius = 26;
     button.layer.borderWidth = 1.0;
-    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+    button.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
     button.layer.shadowColor = [UIColor blackColor].CGColor;
     button.layer.shadowOpacity = 0.25;
     button.layer.shadowRadius = 6;
     button.layer.shadowOffset = CGSizeMake(0, 2);
-    button.backgroundColor = [UIColor blackColor];
     [button setTitle:@"RM" forState:UIControlStateNormal];
-    [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont boldSystemFontOfSize:15];
     [button addTarget:self
                action:@selector(buttonTapped)
      forControlEvents:UIControlEventTouchUpInside];
@@ -322,10 +430,97 @@ static void RMTweakRegisterDefaults(void) {
     return button;
 }
 
-- (void)refreshButtonAppearance {
+- (CGFloat)buttonDiameter {
+    switch ([[NSUserDefaults standardUserDefaults] integerForKey:kKeyButtonSize]) {
+        case 0: return 44;
+        case 2: return 64;
+        default: return 52;
+    }
+}
+
+- (void)applyAll {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self applyAll]; });
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL enabled = RMTweakMasterEnabled();
+
+    // Appearance override
+    if (self.hostWindow) {
+        UIUserInterfaceStyle style = UIUserInterfaceStyleUnspecified;
+        if (enabled) {
+            switch ([defaults integerForKey:kKeyAppearance]) {
+                case 1: style = UIUserInterfaceStyleLight; break;
+                case 2: style = UIUserInterfaceStyleDark; break;
+                default: break;
+            }
+        }
+        self.hostWindow.overrideUserInterfaceStyle = style;
+    }
+
+    // Night filter overlay
+    if (self.overlay) {
+        CGFloat dim = enabled ? [defaults floatForKey:kKeyNightFilter] : 0;
+        self.overlay.alpha = dim;
+        self.overlay.hidden = dim <= 0.001;
+    }
+
+    // Keep screen awake
+    [UIApplication sharedApplication].idleTimerDisabled =
+        enabled && [defaults boolForKey:kKeyKeepAwake];
+
+    // Button style
+    if (self.button) {
+        CGFloat diameter = [self buttonDiameter];
+        CGPoint center = self.button.center;
+        self.button.frame = CGRectMake(0, 0, diameter, diameter);
+        self.button.center = center;
+        self.button.layer.cornerRadius = diameter / 2;
+
+        switch ([defaults integerForKey:kKeyButtonColor]) {
+            case 1:
+                self.button.backgroundColor = [UIColor whiteColor];
+                [self.button setTitleColor:[UIColor blackColor]
+                                  forState:UIControlStateNormal];
+                break;
+            case 2:
+                self.button.backgroundColor = [UIColor systemBlueColor];
+                [self.button setTitleColor:[UIColor whiteColor]
+                                  forState:UIControlStateNormal];
+                break;
+            default:
+                self.button.backgroundColor = [UIColor blackColor];
+                [self.button setTitleColor:[UIColor whiteColor]
+                                  forState:UIControlStateNormal];
+                break;
+        }
+        self.button.titleLabel.font =
+            [UIFont boldSystemFontOfSize:(diameter >= 64 ? 18 : (diameter <= 44 ? 13 : 15))];
+        [self restoreButtonAlpha];
+    }
+}
+
+- (void)restoreButtonAlpha {
+    [self.fadeTimer invalidate];
+    self.fadeTimer = nil;
     if (!self.button) return;
-    BOOL translucent = [[NSUserDefaults standardUserDefaults] boolForKey:kKeyTranslucent];
+    BOOL translucent =
+        [[NSUserDefaults standardUserDefaults] boolForKey:kKeyTranslucent];
     self.button.alpha = translucent ? 0.45 : 0.95;
+
+    BOOL autoFade = RMTweakMasterEnabled() &&
+        [[NSUserDefaults standardUserDefaults] boolForKey:kKeyAutoFade];
+    if (autoFade) {
+        __weak typeof(self) weakSelf = self;
+        self.fadeTimer = [NSTimer scheduledTimerWithTimeInterval:3.0
+                                                          repeats:NO
+                                                            block:^(NSTimer *timer) {
+            [UIView animateWithDuration:0.4 animations:^{
+                weakSelf.button.alpha = 0.25;
+            }];
+        }];
+    }
 }
 
 - (void)resetButtonPosition {
@@ -334,7 +529,7 @@ static void RMTweakRegisterDefaults(void) {
     CGFloat nx = [defaults doubleForKey:kKeyButtonX];
     CGFloat ny = [defaults doubleForKey:kKeyButtonY];
     CGRect bounds = self.hostWindow.bounds;
-    CGFloat half = 26;
+    CGFloat half = [self buttonDiameter] / 2;
     CGFloat x = MIN(MAX(nx * bounds.size.width, half + 8), bounds.size.width - half - 8);
     CGFloat y = MIN(MAX(ny * bounds.size.height, half + 60), bounds.size.height - half - 40);
     self.button.center = CGPointMake(x, y);
@@ -345,6 +540,9 @@ static void RMTweakRegisterDefaults(void) {
     UIWindow *window = self.hostWindow;
     if (!view || !window) return;
 
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        [self restoreButtonAlpha];
+    }
     CGPoint translation = [pan translationInView:window];
     view.center = CGPointMake(view.center.x + translation.x,
                               view.center.y + translation.y);
@@ -353,8 +551,7 @@ static void RMTweakRegisterDefaults(void) {
     if (pan.state == UIGestureRecognizerStateEnded ||
         pan.state == UIGestureRecognizerStateCancelled) {
         CGRect bounds = window.bounds;
-        CGFloat half = 26;
-        // Snap to the nearest horizontal edge.
+        CGFloat half = [self buttonDiameter] / 2;
         CGFloat targetX = (view.center.x < bounds.size.width / 2)
             ? half + 8
             : bounds.size.width - half - 8;
@@ -366,6 +563,7 @@ static void RMTweakRegisterDefaults(void) {
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         [defaults setDouble:targetX / bounds.size.width forKey:kKeyButtonX];
         [defaults setDouble:targetY / bounds.size.height forKey:kKeyButtonY];
+        [self restoreButtonAlpha];
     }
 }
 
@@ -384,6 +582,7 @@ static void RMTweakRegisterDefaults(void) {
 }
 
 - (void)buttonTapped {
+    [self restoreButtonAlpha];
     UIViewController *top = [self topViewController];
     if (!top || [top isKindOfClass:[RMTweakSettingsViewController class]]) return;
 
