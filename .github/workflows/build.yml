@@ -12,9 +12,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26
+      - name: Show Xcode version
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app || true
+          xcode-select -p
           xcodebuild -version
 
       - name: Build dylib
