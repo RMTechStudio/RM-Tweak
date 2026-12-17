@@ -7,7 +7,19 @@ cd "$(dirname "$0")"
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 mkdir -p build
 
-xcrun clang \
+# xcrun clang can fail to resolve on some runner images; use the toolchain
+# binaries directly, falling back to PATH.
+TOOLCHAIN_BIN="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+CLANG="$TOOLCHAIN_BIN/clang"
+[ -x "$CLANG" ] || CLANG="$(command -v clang)"
+LIPO="$TOOLCHAIN_BIN/lipo"
+[ -x "$LIPO" ] || LIPO="$(command -v lipo)"
+OTOOL="$TOOLCHAIN_BIN/otool"
+[ -x "$OTOOL" ] || OTOOL="$(command -v otool)"
+echo "Using clang: $CLANG"
+"$CLANG" --version | head -1
+
+"$CLANG" \
   -dynamiclib \
   -arch arm64 \
   -isysroot "$SDK_PATH" \
@@ -28,9 +40,9 @@ codesign --force --sign - build/RMTweak.dylib
 echo "== file =="
 file build/RMTweak.dylib
 echo "== arch =="
-lipo -info build/RMTweak.dylib
+"$LIPO" -info build/RMTweak.dylib
 echo "== linked libraries =="
-otool -L build/RMTweak.dylib
+"$OTOOL" -L build/RMTweak.dylib
 echo "== install name =="
-otool -D build/RMTweak.dylib
+"$OTOOL" -D build/RMTweak.dylib
 ls -lh build/RMTweak.dylib
